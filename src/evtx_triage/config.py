@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import tomllib
 from pathlib import Path
 from typing import Literal
@@ -19,6 +20,29 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 from .models import Assessment, Level
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+CONFIG_ENV = "EVTX_TRIAGE_CONFIG"
+RELATIVE_DEFAULT = Path("config") / "default.toml"
+# src/evtx_triage/config.py -> the repository root, for source and editable installs.
+REPO_DEFAULT = Path(__file__).resolve().parents[2] / RELATIVE_DEFAULT
+
+
+def default_config_path() -> Path:
+    """The config used when --config is not given.
+
+    In order: the EVTX_TRIAGE_CONFIG environment variable, config/default.toml under
+    the current directory, then the one in the repository the package runs from.
+    Without the last step the tool only worked when started from the repository root.
+    Nothing here supplies a value: the file found is still validated in full.
+    """
+    from_env = os.environ.get(CONFIG_ENV, "").strip()
+    if from_env:
+        return Path(from_env)
+    if RELATIVE_DEFAULT.is_file():
+        return RELATIVE_DEFAULT
+    if REPO_DEFAULT.is_file():
+        return REPO_DEFAULT
+    return RELATIVE_DEFAULT
 
 
 class ConfigError(Exception):

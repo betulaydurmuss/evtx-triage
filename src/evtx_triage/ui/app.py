@@ -17,6 +17,7 @@ from typing import Any
 
 import streamlit as st
 
+from evtx_triage.report.safe_text import md_escape
 from evtx_triage.ui import report_view as view
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -25,8 +26,22 @@ DEFAULT_CSV_DIR = REPO_ROOT / "data" / "hayabusa_csv"
 DEFAULT_OUT_DIR = REPO_ROOT / "out" / "ui"
 
 
+def _short(path: Path) -> str:
+    """A path inside the repository relative to it: shorter, and no home folder on screen."""
+    try:
+        return str(Path(path).resolve().relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
+def _resolve(text: str) -> Path:
+    """What the user typed; relative paths hang off the repository, like the defaults."""
+    path = Path(text.strip()).expanduser()
+    return path if path.is_absolute() else REPO_ROOT / path
+
+
 def run_triage(
-    csv_path: Path, out_dir: Path, config_path: Path, *, no_llm: bool, audit: bool
+    csv_path: Path, out_dir: Path, config_path: Path, *, no_llm: bool, no_retrieval: bool, audit: bool
 ) -> dict[str, Any]:
     command = [
         sys.executable,
@@ -43,6 +58,8 @@ def run_triage(
     ]
     if no_llm:
         command.append("--no-llm")
+    if no_retrieval:
+        command.append("--no-retrieval")
     if audit:
         command.append("--audit")
     started = time.monotonic()
@@ -57,12 +74,33 @@ def run_triage(
     }
 
 
+def requested_report() -> str | None:
+    """A report named when the viewer was opened: `evtx-triage ui --report PATH` or `?report=PATH`."""
+    from_url = st.query_params.get("report")
+    if from_url:
+        return str(from_url)
+    args = sys.argv[1:]
+    if "--report" in args and args.index("--report") + 1 < len(args):
+        return args[args.index("--report") + 1]
+    return None
+
+
 def sidebar() -> Path | None:
     """Pick or produce a report; returns the path of the report to show."""
     st.sidebar.header("Report")
     chosen: Path | None = None
 
-    csv_dir = Path(st.sidebar.text_input("CSV folder", str(DEFAULT_CSV_DIR)))
+    if "report_path" not in st.session_state:
+        requested = requested_report()
+        if requested:
+            path = Path(requested)
+            path = path / "report.json" if path.is_dir() else path
+            if path.is_file():
+                st.session_state["report_path"] = str(path)
+            else:
+                st.sidebar.error(f"report not found: {md_escape(requested)}")
+
+    csv_dir = _resolve(st.sidebar.text_input("CSV folder", _short(DEFAULT_CSV_DIR)))
     candidates = view.find_csv_files(csv_dir)
     if candidates:
         labels = [str(path.relative_to(csv_dir)) for path in candidates]
@@ -70,16 +108,19 @@ def sidebar() -> Path | None:
         csv_path = csv_dir / picked
     else:
         st.sidebar.info("No CSV found in that folder; give a full path.")
-        csv_path = Path(st.sidebar.text_input("CSV path", ""))
+        csv_path = _resolve(st.sidebar.text_input("CSV path", ""))
 
-    config_path = Path(st.sidebar.text_input("Config", str(DEFAULT_CONFIG)))
+    config_path = _resolve(st.sidebar.text_input("Config", _short(DEFAULT_CONFIG)))
     no_llm = st.sidebar.checkbox("--no-llm (deterministic part only)", value=False)
+    no_retrieval = st.sidebar.checkbox("--no-retrieval (no guidance notes, no embedding model)", value=False)
     audit = st.sidebar.checkbox("--audit (raw prompts and answers in the report)", value=False)
 
     if st.sidebar.button("Run triage", type="primary", disabled=not csv_path.is_file()):
         out_dir = DEFAULT_OUT_DIR / csv_path.stem
         with st.spinner(f"evtx-triage triage {csv_path.name} … the model takes 10–60 s per group"):
-            result = run_triage(csv_path, out_dir, config_path, no_llm=no_llm, audit=audit)
+            result = run_triage(
+                csv_path, out_dir, config_path, no_llm=no_llm, no_retrieval=no_retrieval, audit=audit
+            )
         st.session_state["last_run"] = result
         report_path = out_dir / "report.json"
         if result["code"] == 0 and report_path.is_file():
@@ -89,7 +130,7 @@ def sidebar() -> Path | None:
 
     st.sidebar.divider()
     st.sidebar.caption("Or open a report the CLI wrote earlier")
-    out_root = Path(st.sidebar.text_input("Reports folder", str(REPO_ROOT / "out")))
+    out_root = _resolve(st.sidebar.text_input("Reports folder", _short(REPO_ROOT / "out")))
     existing = view.find_reports(out_root)[:50]
     if existing:
         labels = [str(path.relative_to(out_root)) for path in existing]
@@ -119,7 +160,7 @@ def show_warnings(report: dict[str, Any]) -> None:
         return
     st.subheader("Warnings")
     for group_id, warning in warnings:
-        text = f"**{group_id}** — {warning}"
+        text = f"**{group_id}** — {md_escape(warning)}"
         if warning.startswith("assessment"):
             st.error(text, icon="⚠")
         else:
@@ -142,10 +183,11 @@ def show_group(report: dict[str, Any], group_id: str) -> None:
     columns[4].metric("defused tokens", evidence.get("neutralized_control_tokens") or 0)
 
     for warning in outcome.get("warnings", []):
-        st.error(warning, icon="⚠")
+        st.error(md_escape(warning), icon="⚠")
 
     if outcome.get("status") in {"rejected", "skipped"} and outcome.get("reasons"):
-        st.warning("Model interpretation " + outcome["status"] + ": " + "; ".join(outcome["reasons"]))
+        reasons = "; ".join(md_escape(reason) for reason in outcome["reasons"])
+        st.warning(f"Model interpretation {outcome['status']}: {reasons}")
 
     cited = view.cited_row_ids(group, outcome)
     shown = set(evidence.get("included_row_ids", []))
@@ -153,12 +195,13 @@ def show_group(report: dict[str, Any], group_id: str) -> None:
     if outcome.get("what_happened"):
         st.subheader("What appears to have happened")
         for claim in outcome["what_happened"]:
-            st.markdown(f"- {claim['text']}  \n  _evidence: {', '.join(claim['evidence'])}_")
+            st.markdown(f"- {md_escape(claim['text'])}  \n  _evidence: {', '.join(claim['evidence'])}_")
     if outcome.get("next_steps"):
         st.subheader("Suggested next steps")
         for step in outcome["next_steps"]:
             guidance = f" · guidance: {', '.join(step['guidance'])}" if step.get("guidance") else ""
-            st.markdown(f"- {step['text']}  \n  _evidence: {', '.join(step['evidence'])}{guidance}_")
+            refs = ", ".join(step["evidence"])
+            st.markdown(f"- {md_escape(step['text'])}  \n  _evidence: {refs}{guidance}_")
 
     guidance_rows = view.guidance_rows(group)
     if guidance_rows:
@@ -169,7 +212,8 @@ def show_group(report: dict[str, Any], group_id: str) -> None:
         st.subheader("Evidence as the prompt showed it")
         st.dataframe(view.evidence_rows(group), width="stretch", hide_index=True)
         if evidence.get("dropped_row_ids"):
-            st.caption(f"{evidence['note']} — dropped: {', '.join(evidence['dropped_row_ids'])}")
+            dropped = ", ".join(evidence["dropped_row_ids"])
+            st.caption(f"{md_escape(evidence['note'] or '')} — dropped: {dropped}")
 
     st.subheader("Events")
     rows = view.event_rows(group, cited, shown)
@@ -210,7 +254,7 @@ def main() -> None:
         return
 
     report = view.load_report(report_path)
-    st.success(f"report: {report_path}")
+    st.success(f"report: {md_escape(_short(report_path))}")
 
     with st.expander("Provenance (what produced this report)"):
         st.dataframe(

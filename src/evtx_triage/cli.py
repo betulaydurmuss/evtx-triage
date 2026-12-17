@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -9,9 +12,11 @@ from typing import Annotated, Any, Literal
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
-from .config import Config, ConfigError, load_config
+from . import __version__
+from .config import Config, ConfigError, default_config_path, load_config
 from .ingest.hayabusa_csv import InputContractError, read_events
 from .knowledge.attack import AttackError, load_attack
 from .knowledge.dictionary import DictionaryError, load_dictionary
@@ -21,6 +26,7 @@ from .knowledge.retrieval import GuidanceRetriever
 from .knowledge.vector_store import GuidanceIndexError, build_index, open_fresh_index, read_index, staleness
 from .models import InterpretationOutcome
 from .pipeline import make_budget, run_deterministic
+from .report.html_report import render_html
 from .report.json_report import build_report, write_report
 from .report.markdown_report import render_markdown
 from .report.terminal import render_terminal
@@ -33,21 +39,74 @@ app.add_typer(kb_app, name="kb")
 
 console = Console(stderr=True)
 
-DEFAULT_CONFIG = Path("config/default.toml")
-ConfigOption = Annotated[Path, typer.Option("--config", help="Config file")]
+ConfigOption = Annotated[
+    Path | None,
+    typer.Option(
+        "--config",
+        help="Config file. Default: $EVTX_TRIAGE_CONFIG, ./config/default.toml, then the repository's.",
+        show_default=False,
+    ),
+]
+OUTPUT_FORMATS = ("terminal", "md", "html", "json")
+
+
+def _version(value: bool) -> None:
+    if value:
+        typer.echo(f"evtx-triage {__version__}")
+        raise typer.Exit()
+
+
+@app.callback()
+def main(
+    version: Annotated[
+        bool, typer.Option("--version", callback=_version, is_eager=True, help="Show the version and exit")
+    ] = False,
+) -> None:
+    """Local triage summaries for Hayabusa CSV timelines."""
+
+
+def _config_path(config_path: Path | None) -> Path:
+    return config_path if config_path is not None else default_config_path()
 
 
 def _load(config_path: Path) -> Config:
     try:
         return load_config(config_path)
     except ConfigError as exc:
-        console.print(f"[red]config error[/red]\n{exc}")
+        console.print(f"[red]config error[/red]\n{escape(str(exc))}")
         raise typer.Exit(code=2) from exc
 
 
 def _fail(title: str, exc: Exception) -> typer.Exit:
-    console.print(f"[red]{title}[/red]\n{exc}")
+    # Error texts can quote log values; escape so Rich does not read them as markup.
+    console.print(f"[red]{escape(title)}[/red]\n{escape(str(exc))}")
     return typer.Exit(code=2)
+
+
+def _parse_formats(output_format: str, allowed: tuple[str, ...]) -> list[str]:
+    formats = [item.strip() for item in output_format.split(",") if item.strip()]
+    unknown = sorted(set(formats) - set(allowed))
+    if unknown:
+        raise typer.BadParameter(f"unknown output format(s): {', '.join(unknown)}; use {', '.join(allowed)}")
+    if not formats:
+        raise typer.BadParameter(f"--format needs at least one of: {', '.join(allowed)}")
+    return formats
+
+
+def write_outputs(report: dict[str, Any], out: Path, formats: list[str]) -> list[Path]:
+    """Write or print the report in every requested format; return the files written."""
+    written: list[Path] = []
+    if "json" in formats:
+        written.append(write_report(report, out))
+    for name, suffix, render in (("md", "md", render_markdown), ("html", "html", render_html)):
+        if name in formats:
+            out.mkdir(parents=True, exist_ok=True)
+            path = out / f"report.{suffix}"
+            path.write_text(render(report), encoding="utf-8", newline="\n")
+            written.append(path)
+    if "terminal" in formats:
+        render_terminal(report, console)
+    return written
 
 
 def selection_summary(config: Config, result: Any) -> dict[str, Any]:
@@ -61,7 +120,7 @@ def selection_summary(config: Config, result: Any) -> dict[str, Any]:
     }
 
 
-def ensure_models(config: Config, *, chat: bool) -> None:
+def ensure_models(config: Config, *, chat: bool, embedding: bool = True) -> None:
     """Load cached models into the running server when config allows it (ADR-0001 section 9b)."""
     from .llm.runtime import LoadPolicy, RuntimeNotReady, ensure_model_loaded
 
@@ -74,9 +133,9 @@ def ensure_models(config: Config, *, chat: bool) -> None:
     )
     # Embedding first: it runs on the CPU and does not change GPU memory, so the
     # chat model's GPU check afterwards sees the real picture (ADR-0001 section 7).
-    wanted: list[tuple[str, Literal["chat", "embedding"]]] = [
-        (config.retrieval.embedding_model_id, "embedding")
-    ]
+    wanted: list[tuple[str, Literal["chat", "embedding"]]] = []
+    if embedding:
+        wanted.append((config.retrieval.embedding_model_id, "embedding"))
     if chat:
         wanted.append((config.llm.model_id, "chat"))
     for model_id, kind in wanted:
@@ -120,13 +179,21 @@ def open_retriever(config: Config) -> GuidanceRetriever:
 @app.command()
 def triage(
     csv_path: Annotated[Path, typer.Argument(metavar="CSV", help="Hayabusa CSV produced with -b")],
-    out: Annotated[Path, typer.Option(help="Directory for report.json")] = Path("out"),
-    config_path: ConfigOption = DEFAULT_CONFIG,
+    out: Annotated[Path, typer.Option(help="Directory for the report files")] = Path("out"),
+    config_path: ConfigOption = None,
     no_llm: Annotated[
         bool, typer.Option("--no-llm", help="Skip the chat model; retrieval still runs")
     ] = False,
+    no_retrieval: Annotated[
+        bool,
+        typer.Option(
+            "--no-retrieval",
+            help="Skip guidance retrieval and the embedding model. With --no-llm the run needs no "
+            "Foundry Local server at all",
+        ),
+    ] = False,
     output_format: Annotated[
-        str, typer.Option("--format", help="Comma separated: terminal, md, json")
+        str, typer.Option("--format", help="Comma separated: terminal, md, html, json")
     ] = "terminal,json",
     audit: Annotated[
         bool, typer.Option("--audit", help="Add raw prompts, responses and validation results to report.json")
@@ -135,15 +202,11 @@ def triage(
     """Read a Hayabusa timeline and write a triage report."""
     started = time.monotonic()
 
-    formats = [item.strip() for item in output_format.split(",") if item.strip()]
-    unknown = sorted(set(formats) - {"terminal", "md", "json"})
-    if unknown:
-        raise typer.BadParameter(f"unknown output format(s): {', '.join(unknown)}; use terminal, md or json")
-    if not formats:
-        raise typer.BadParameter("--format needs at least one of: terminal, md, json")
+    formats = _parse_formats(output_format, OUTPUT_FORMATS)
     if audit and "json" not in formats:
         raise typer.BadParameter("--audit writes into report.json; add json to --format")
 
+    config_path = _config_path(config_path)
     config = _load(config_path)
 
     from .llm.interpret import PromptError, load_prompt
@@ -158,11 +221,14 @@ def triage(
     except TokenizerError as exc:
         raise _fail("tokenizer error", exc) from exc
 
-    # Retrieval needs the embedding model even with --no-llm.
-    ensure_models(config, chat=not no_llm)
+    # Retrieval needs the embedding model even with --no-llm, unless it is switched off.
+    if not (no_llm and no_retrieval):
+        ensure_models(config, chat=not no_llm, embedding=not no_retrieval)
+    if no_retrieval:
+        console.print("  guidance retrieval is off (--no-retrieval): no notes are given to the model")
 
     try:
-        retriever = open_retriever(config)
+        retriever = None if no_retrieval else open_retriever(config)
         result = run_deterministic(config, csv_path, retriever=retriever, budget=budget)
     except (DictionaryError, AttackError, GuidanceError) as exc:
         raise _fail("knowledge base error", exc) from exc
@@ -291,19 +357,8 @@ def triage(
         },
         token_provenance=result.token_provenance,
     )
-    written: list[Path] = []
-    if "json" in formats:
-        written.append(write_report(report, out))
-    if "md" in formats:
-        out.mkdir(parents=True, exist_ok=True)
-        markdown_path = out / "report.md"
-        markdown_path.write_text(render_markdown(report), encoding="utf-8", newline="\n")
-        written.append(markdown_path)
-    if "terminal" in formats:
-        render_terminal(report, console)
-
-    for path in written:
-        console.print(f"[green]{path}[/green]")
+    for path in write_outputs(report, out, formats):
+        console.print(f"[green]{escape(str(path))}[/green]")
     console.print(
         f"rows={result.ingest.data_rows} parsed={len(result.ingest.events)} "
         f"errors={len(result.ingest.errors)} groups={len(result.groups)} "
@@ -312,7 +367,7 @@ def triage(
 
 
 @app.command()
-def doctor(config_path: ConfigOption = DEFAULT_CONFIG) -> None:
+def doctor(config_path: ConfigOption = None) -> None:
     """Check that the local runtime, models, tokenizer, prompt and knowledge base are ready.
 
     Sends two one-token probe requests to the loopback endpoint: `/v1/models` lists
@@ -322,6 +377,7 @@ def doctor(config_path: ConfigOption = DEFAULT_CONFIG) -> None:
     from .llm.interpret import PromptError, load_prompt
     from .llm.runtime import Check
 
+    config_path = _config_path(config_path)
     config = _load(config_path)
     checks: list[Check] = [Check("config", "ok", f"{config_path} (hash {config.hash()[:12]})")]
 
@@ -402,7 +458,7 @@ def doctor(config_path: ConfigOption = DEFAULT_CONFIG) -> None:
     table = Table("check", "status", "detail", title="evtx-triage doctor")
     for check in checks:
         colour = colours[check.status]
-        table.add_row(check.name, f"[{colour}]{check.status}[/{colour}]", check.detail)
+        table.add_row(check.name, f"[{colour}]{check.status}[/{colour}]", escape(check.detail))
     console.print(table)
     failed = [check.name for check in checks if check.status == "fail"]
     if failed:
@@ -412,11 +468,11 @@ def doctor(config_path: ConfigOption = DEFAULT_CONFIG) -> None:
 
 
 @kb_app.command("build")
-def kb_build(config_path: ConfigOption = DEFAULT_CONFIG) -> None:
+def kb_build(config_path: ConfigOption = None) -> None:
     """Embed the guidance notes and (re)write the vector index."""
     from .llm.embeddings import FoundryEmbedder
 
-    config = _load(config_path)
+    config = _load(_config_path(config_path))
     started = time.monotonic()
     try:
         corpus = load_guidance(config.resolve(config.knowledge.guidance_dir))
@@ -459,13 +515,13 @@ def kb_build(config_path: ConfigOption = DEFAULT_CONFIG) -> None:
 
 @kb_app.command("check")
 def kb_check(
-    config_path: ConfigOption = DEFAULT_CONFIG,
+    config_path: ConfigOption = None,
     csv_path: Annotated[
         Path | None, typer.Option("--csv", help="Report dictionary coverage against this timeline")
     ] = None,
 ) -> None:
     """Validate the knowledge base and the guidance index, and optionally measure coverage."""
-    config = _load(config_path)
+    config = _load(_config_path(config_path))
     failed = False
 
     try:
@@ -518,13 +574,15 @@ def kb_check(
             console.print(f"[green]guidance index fresh[/green] {index_path} ({index.meta.note_count} notes)")
     except GuidanceIndexError as exc:
         failed = True
-        console.print(f"[red]guidance index unavailable[/red]\n{exc}")
+        console.print(f"[red]guidance index unavailable[/red]\n{escape(str(exc))}")
 
     if csv_path is not None:
         try:
             ingested = read_events(csv_path, assume_utc=config.ingest.assume_utc)
         except InputContractError as exc:
             raise _fail("input error", exc) from exc
+        except OSError as exc:
+            raise _fail(f"cannot read {csv_path}", exc) from exc
 
         seen: dict[tuple[str, int], int] = {}
         for event in ingested.events:
@@ -547,6 +605,83 @@ def kb_check(
 
     if failed:
         raise typer.Exit(code=1)
+
+
+@app.command()
+def show(
+    report_path: Annotated[
+        Path, typer.Argument(metavar="REPORT", help="A report.json written by `triage`, or its folder")
+    ],
+    output_format: Annotated[
+        str, typer.Option("--format", help="Comma separated: terminal, md, html")
+    ] = "terminal",
+    out: Annotated[
+        Path | None,
+        typer.Option(help="Directory for report.md / report.html (default: next to report.json)"),
+    ] = None,
+) -> None:
+    """Render an existing report.json again, without re-running triage or the model.
+
+    Useful to turn a report into Markdown or HTML afterwards, or to read one on the
+    terminal. Nothing is recomputed: the output is exactly what the JSON holds.
+    """
+    formats = _parse_formats(output_format, ("terminal", "md", "html"))
+    path = report_path / "report.json" if report_path.is_dir() else report_path
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(report, dict) or "deterministic" not in report:
+            raise ValueError("this file is not an evtx-triage report (no 'deterministic' section)")
+    except (OSError, ValueError) as exc:
+        raise _fail(f"cannot open {path}", exc) from exc
+
+    try:
+        written = write_outputs(report, out if out is not None else path.parent, formats)
+    except KeyError as exc:
+        raise _fail(f"{path} is missing a field this version needs", exc) from exc
+    for written_path in written:
+        console.print(f"[green]{escape(str(written_path))}[/green]")
+
+
+@app.command()
+def ui(
+    report_path: Annotated[
+        Path | None,
+        typer.Option("--report", help="Open this report.json (or its folder) right away"),
+    ] = None,
+) -> None:
+    """Open the report viewer in the browser (needs the optional extra: pip install -e ".[ui]").
+
+    The viewer is bound to 127.0.0.1 and Streamlit's usage statistics are off. Both are
+    passed on the command line here, so they hold whichever folder this is started from;
+    the rest of the settings come from .streamlit/config.toml in the repository.
+    """
+    import importlib.util
+
+    if importlib.util.find_spec("streamlit") is None:
+        console.print('[red]the viewer needs Streamlit[/red]: pip install -e ".[ui]"')
+        raise typer.Exit(code=2)
+
+    app_file = Path(__file__).resolve().parent / "ui" / "app.py"
+    repo_root = Path(__file__).resolve().parents[2]
+    command = [
+        sys.executable,
+        "-m",
+        "streamlit",
+        "run",
+        str(app_file),
+        # Privacy settings are forced, not left to whichever config file is found.
+        "--server.address=127.0.0.1",
+        "--browser.serverAddress=127.0.0.1",
+        "--browser.gatherUsageStats=false",
+    ]
+    if report_path is not None:
+        command += ["--", "--report", str(report_path.resolve())]
+    cwd = repo_root if (repo_root / ".streamlit" / "config.toml").is_file() else None
+    try:
+        code = subprocess.call(command, cwd=cwd)
+    except KeyboardInterrupt:
+        code = 0
+    raise typer.Exit(code=code)
 
 
 if __name__ == "__main__":
