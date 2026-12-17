@@ -3,12 +3,18 @@
 The deterministic part is always printed, whatever the model said or failed to
 say. Model claims link to the evidence line they cite, so a reader can check any
 statement without leaving the page.
+
+Every value that comes from the log or from the model goes through safe_text
+first: it is untrusted, and Markdown would otherwise turn it into links, images
+(fetched on open) or broken tables.
 """
 
 from __future__ import annotations
 
 import re
 from typing import Any
+
+from .safe_text import md_code, md_escape
 
 ROW_REFERENCE = re.compile(r"\b(R\d{6})\b")
 
@@ -18,17 +24,19 @@ def _anchor(row_id: str) -> str:
 
 
 def _link_rows(text: str, known: set[str]) -> str:
-    """Turn row ids inside model text into links to their evidence line."""
+    """Escape model text, then turn the row ids in it into links to their evidence line."""
     return ROW_REFERENCE.sub(
         lambda match: (
             f"[{match.group(1)}](#{_anchor(match.group(1))})" if match.group(1) in known else match.group(1)
         ),
-        text,
+        md_escape(text),
     )
 
 
 def _evidence_refs(row_ids: list[str], known: set[str]) -> str:
-    return ", ".join(f"[{row_id}](#{_anchor(row_id)})" if row_id in known else row_id for row_id in row_ids)
+    return ", ".join(
+        f"[{row_id}](#{_anchor(row_id)})" if row_id in known else md_escape(row_id) for row_id in row_ids
+    )
 
 
 def render_markdown(report: dict[str, Any]) -> str:
@@ -42,7 +50,7 @@ def render_markdown(report: dict[str, Any]) -> str:
 
     add("# Triage report")
     add("")
-    add(f"- Input: `{deterministic['input']['path']}`")
+    add(f"- Input: {md_code(deterministic['input']['path'])}")
     add(f"- Input SHA256: `{deterministic['input']['sha256']}`")
     add(
         f"- Rows: {deterministic['input']['data_rows']} parsed, "
@@ -61,7 +69,8 @@ def render_markdown(report: dict[str, Any]) -> str:
 
     for group in deterministic["groups"]:
         outcome = outcomes.get(group["group_id"])
-        add(f"## {group['group_id']} - {group['host']} - {group.get('principal_user') or 'unknown user'}")
+        user = md_escape(group.get("principal_user") or "unknown user")
+        add(f"## {group['group_id']} - {md_escape(group['host'])} - {user}")
         add("")
         add("| | |")
         add("|---|---|")
@@ -73,10 +82,10 @@ def render_markdown(report: dict[str, Any]) -> str:
             add(f"| Model outcome | {outcome['status']} |")
             if "assessment" in outcome:
                 flag = " ⚠ see warning" if outcome.get("warnings") else ""
-                add(f"| Assessment | **{outcome['assessment']}**{flag} |")
+                add(f"| Assessment | **{md_escape(outcome['assessment'])}**{flag} |")
         add("")
         for warning in (outcome or {}).get("warnings", []):
-            add(f"> **Warning:** {warning}")
+            add(f"> **Warning:** {md_escape(warning)}")
             add("")
 
         evidence = group.get("evidence")
@@ -95,7 +104,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             add("")
             for step in outcome["next_steps"]:
                 refs = _evidence_refs(step["evidence"], known)
-                guidance = f" Guidance: {', '.join(step['guidance'])}." if step.get("guidance") else ""
+                cited = ", ".join(md_escape(note) for note in step.get("guidance", []))
+                guidance = f" Guidance: {cited}." if cited else ""
                 add(f"- {_link_rows(step['text'], known)}  \n  Evidence: {refs}.{guidance}")
             add("")
 
@@ -108,7 +118,9 @@ def render_markdown(report: dict[str, Any]) -> str:
                     "matched this group's evidence" if item["matched_prefilter"] else "closest in the corpus"
                 )
                 sources = ", ".join(f"<{url}>" for url in item["sources"])
-                heading = f"- **{item['id']}** {item['title']} (score {item['score']:.3f}, {where})"
+                heading = (
+                    f"- **{item['id']}** {md_escape(item['title'])} (score {item['score']:.3f}, {where})"
+                )
                 add(f"{heading}  \n  Sources: {sources}")
             add("")
         elif guidance is not None:
@@ -116,7 +128,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             add("")
 
         if outcome is not None and outcome["status"] in {"rejected", "skipped"} and outcome["reasons"]:
-            add(f"> Model interpretation {outcome['status']}: " + "; ".join(outcome["reasons"]))
+            reasons = "; ".join(md_escape(reason) for reason in outcome["reasons"])
+            add(f"> Model interpretation {outcome['status']}: {reasons}")
             add("")
 
         if evidence:
@@ -136,10 +149,10 @@ def render_markdown(report: dict[str, Any]) -> str:
                     if entry["count"] > 1
                     else ""
                 )
-                add(f"- {anchors}`{entry['line']}`{suffix}")
+                add(f"- {anchors}{md_code(entry['line'])}{suffix}")
             if evidence["dropped_row_ids"]:
                 add("")
-                add(f"> {evidence['note']}")
+                add(f"> {md_escape(evidence['note'] or '')}")
                 add(f"> Dropped rows: {', '.join(evidence['dropped_row_ids'])}")
             add("")
         else:
@@ -148,10 +161,11 @@ def render_markdown(report: dict[str, Any]) -> str:
             add("| Row | Time | Level | Event | Rule |")
             add("|---|---|---|---|---|")
             for event in group["events"]:
-                title = event["dictionary_title"] or "UNKNOWN"
+                title = md_escape(event["dictionary_title"] or "UNKNOWN")
                 add(
                     f"| {event['row_id']} | {event['timestamp']} | {event['level']} | "
-                    f"{event['channel']} EID {event['event_id']} - {title} | {event['rule_title']} |"
+                    f"{md_escape(event['channel'])} EID {event['event_id']} - {title} | "
+                    f"{md_escape(event['rule_title'])} |"
                 )
             add("")
 
@@ -160,12 +174,16 @@ def render_markdown(report: dict[str, Any]) -> str:
     add("")
     add(f"- Dictionary entries: {coverage['dictionary_entries']}")
     if coverage["unknown_pairs"]:
-        pairs = ", ".join(f"{item['channel']} EID {item['event_id']}" for item in coverage["unknown_pairs"])
+        pairs = ", ".join(
+            f"{md_escape(item['channel'])} EID {item['event_id']}" for item in coverage["unknown_pairs"]
+        )
         add(f"- Events with no dictionary entry: {pairs}")
     if coverage["unknown_tactic_abbreviations"]:
-        add(f"- Unmapped tactics: {', '.join(coverage['unknown_tactic_abbreviations'])}")
+        tactics = ", ".join(md_escape(item) for item in coverage["unknown_tactic_abbreviations"])
+        add(f"- Unmapped tactics: {tactics}")
     if coverage["unknown_technique_ids"]:
-        add(f"- Unmapped ATT&CK identifiers: {', '.join(coverage['unknown_technique_ids'])}")
+        techniques = ", ".join(md_escape(item) for item in coverage["unknown_technique_ids"])
+        add(f"- Unmapped ATT&CK identifiers: {techniques}")
     if deterministic["ingest_errors"]:
         add("")
         add("### Ingest errors")
@@ -173,7 +191,10 @@ def render_markdown(report: dict[str, Any]) -> str:
         add("| Row | Line | Reason | Detail |")
         add("|---|---|---|---|")
         for error in deterministic["ingest_errors"]:
-            add(f"| {error['row_id']} | {error['line_number']} | {error['reason']} | {error['detail']} |")
+            add(
+                f"| {error['row_id']} | {error['line_number']} | {md_escape(error['reason'])} | "
+                f"{md_escape(error['detail'])} |"
+            )
     add("")
 
     return "\n".join(lines)
