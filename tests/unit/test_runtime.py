@@ -7,6 +7,7 @@ to proxy.invalid and fail, so a passing test proves the proxy was ignored.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -169,7 +170,11 @@ def test_sdk_client_never_retries_an_oom_and_ignores_the_proxy(fake_foundry) -> 
 
 # --- automatic model loading ----------------------------------------------------------
 
-POLICY = runtime.LoadPolicy(foundry_cli="python", timeout_seconds=30, max_gpu_used_before_chat_load_mib=512)
+# The runner is faked; the CLI only has to resolve on PATH lookup. `python` is not on
+# PATH everywhere (the Windows launcher is `py`), the running interpreter always is.
+POLICY = runtime.LoadPolicy(
+    foundry_cli=sys.executable, timeout_seconds=30, max_gpu_used_before_chat_load_mib=512
+)
 NOT_LOADED = (400, {"error": {"message": f"Model '{CHAT}' is not loaded.", "type": "invalid_request_error"}})
 
 

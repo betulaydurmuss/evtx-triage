@@ -40,6 +40,13 @@ class InputContractError(Exception):
     """The CSV does not satisfy the input contract; the message says how to fix it."""
 
 
+# The csv module refuses fields over 128 KiB by default. AllFieldInfo carries whole
+# PowerShell script blocks (Event 4104) and long command lines, which pass that easily;
+# the default limit would abort the whole run on one such row. 1 GiB still bounds a
+# corrupt file without quotes from swallowing all memory in one field.
+MAX_FIELD_CHARS = 1 << 30
+
+
 @dataclass
 class IngestResult:
     events: list[Event]
@@ -66,7 +73,27 @@ def _fail_abbreviated(what: str, value: str) -> None:
 
 
 def read_events(path: Path, *, assume_utc: bool) -> IngestResult:
-    """Parse a Hayabusa CSV into events, collecting per-row failures instead of dropping them."""
+    """Parse a Hayabusa CSV into events, collecting per-row failures instead of dropping them.
+
+    Problems with the file as a whole (wrong encoding, broken quoting) raise
+    InputContractError with the line where reading stopped, never a bare traceback.
+    """
+    if csv.field_size_limit() < MAX_FIELD_CHARS:
+        csv.field_size_limit(MAX_FIELD_CHARS)
+    try:
+        return _read(path, assume_utc=assume_utc)
+    except UnicodeDecodeError as exc:
+        raise InputContractError(
+            f"{path} is not UTF-8 text ({exc.reason} at byte {exc.start}).\n"
+            "  Hayabusa writes UTF-8; a file saved again by a spreadsheet or an editor may have\n"
+            "  been converted to a local code page. Use the CSV exactly as Hayabusa wrote it:\n"
+            f"  {REQUIRED_COMMAND}"
+        ) from exc
+    except csv.Error as exc:
+        raise InputContractError(f"{path} is not a readable CSV: {exc}") from exc
+
+
+def _read(path: Path, *, assume_utc: bool) -> IngestResult:
     result = IngestResult(events=[])
 
     # Hayabusa writes UTF-8 with no BOM and LF endings (ADR-0002 section 4).

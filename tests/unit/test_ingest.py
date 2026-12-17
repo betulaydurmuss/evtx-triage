@@ -107,6 +107,25 @@ def test_unexpected_header_is_rejected(tmp_path: Path) -> None:
     assert "expected columns" in str(caught.value)
 
 
+def test_a_field_over_the_csv_module_default_limit_is_read(tmp_path: Path) -> None:
+    # A PowerShell 4104 script block easily passes the csv module's 128 KiB default.
+    row = _row()
+    row[10] = "ScriptBlockText: " + "A" * 300_000
+    result = read_events(_write_csv(tmp_path / "big.csv", [row]), assume_utc=False)
+    assert result.errors == []
+    assert len(result.events[0].field_text("ScriptBlockText")) == 300_000
+
+
+def test_a_file_in_another_encoding_fails_with_a_message_not_a_traceback(tmp_path: Path) -> None:
+    path = _write_csv(tmp_path / "utf8.csv", [_row()])
+    converted = tmp_path / "cp1254.csv"
+    converted.write_bytes(
+        path.read_text(encoding="utf-8").replace("Some Rule", "Şüpheli işlem").encode("cp1254")
+    )
+    with pytest.raises(InputContractError, match="not UTF-8"):
+        read_events(converted, assume_utc=False)
+
+
 def test_naive_timestamp_needs_an_explicit_flag() -> None:
     with pytest.raises(ValueError, match="no UTC offset"):
         parse_timestamp("2024-01-01T10:00:00", assume_utc=False)
