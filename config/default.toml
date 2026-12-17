@@ -77,7 +77,7 @@ min_score = 0.0
 prompt_note_chars = 400    # how much of each retrieved note the prompt shows
 
 [runtime]
-# User decision (2026-09-15, ADR-0001 section 9b): only `foundry model load` is automated,
+# Design decision (2026-09-15, ADR-0001 section 9b): only `foundry model load` is automated,
 # for a model already in the cache while the server is running; a load opens no
 # connection off the machine (ADR-0001 section 9). Starting or restarting the server
 # stays with the user, because `server start` contacts Azure.

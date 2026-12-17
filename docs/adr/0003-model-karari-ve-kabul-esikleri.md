@@ -12,10 +12,10 @@
 | Embedding modeli | `qwen3-embedding-0.6b-generic-cpu` (değişmedi, ADR-0001 §7) |
 | Prompt | **`triage_v2`** (sha256 `45fcbf312a17…`); `triage_v3` ölçüldü, benimsenmedi (ADR-0001 §9c.3) |
 | Bağlam bütçesi | giriş 4.096, çıkış 1.024, yeniden deneme payı 256 (ADR-0001 §5) |
-| Model karşılaştırması | **İptal (kullanıcı kararı, 2026-09-16).** `phi-4-mini` indirilmedi, ölçülmedi. `qwen3-8b` yalnızca "vakit kalırsa" adayıydı, denenmedi |
+| Model karşılaştırması | **İptal (proje kararı, 2026-09-16).** `phi-4-mini` indirilmedi, ölçülmedi. `qwen3-8b` yalnızca "vakit kalırsa" adayıydı, denenmedi |
 
 Plandaki Faz 7 çıkış kriteri "model kararı ADR'ye yazılır" bu belgeyle karşılanır. "Karşılaştırma" kısmı
-kullanıcı kararıyla kapsamdan çıktı. Bu yüzden **qwen2.5-7b'nin alternatiflerden iyi olduğu iddia edilmez**; yalnızca
+proje kararıyla kapsamdan çıktı. Bu yüzden **qwen2.5-7b'nin alternatiflerden iyi olduğu iddia edilmez**; yalnızca
 aşağıdaki eşikleri karşıladığı ölçüldü.
 
 ## 2. Temel ölçüm
@@ -55,7 +55,7 @@ isteğinden sonra yeniden koşuldu ve geçti. Model çıktısı sıcaklık 0'da 
 ## 3. v1 kabul eşikleri
 
 Eşikler **etiketli sette** ve **bu donanım sınıfında** (8 GB VRAM, 14 GB RAM) ölçülür. Her eşik ölçülen değerin altında,
-pay bırakılarak seçildi. Etiketler aracı yazan tarafça yazıldığı için bu değerler iyimser; **elle doğrulama borcu
+pay bırakılarak seçildi. Etiketleri aracın geliştiricisi yazdığı için bu değerler iyimser; **elle doğrulama borcu
 kapanınca aynı betikle yeniden koşulur**, eşik tutmazsa bu ADR güncellenir.
 
 | # | Eşik | Değer | Ölçülen | Gerekçe |

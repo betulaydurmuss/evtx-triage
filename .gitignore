@@ -2,9 +2,6 @@
 data/
 out/
 
-# Local assistant instructions — kept on this machine only
-CLAUDE.md
-
 # Python
 .venv/
 __pycache__/

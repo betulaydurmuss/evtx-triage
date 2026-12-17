@@ -54,12 +54,12 @@ Sonuçları:
 - Aynı durum Faz 7'de başka örneklerde de çıkabilir. Üretilen her CSV okunabilirlik açısından kontrol edilmeli
   ve engellenenler bu tabloya eklenmeli.
 
-## 3. Sınırlılık: etiketleri aracı yazan taraf yazdı
+## 3. Sınırlılık: etiketleri aracın geliştiricisi yazdı
 
 **Bu, değerlendirme sonuçlarının yorumunu doğrudan etkiler.**
 
-`eval/labels/expected/` altındaki 10 etiketin tamamını **aracı geliştiren taraf taslak olarak yazdı.**
-Plan (Faz 4) etiketlerin kullanıcıyla yazılmasını öngörüyordu. Etiketler gerçek CSV içeriğine
+`eval/labels/expected/` altındaki 10 etiketin tamamını **aracın geliştiricisi taslak olarak yazdı.**
+Plan (Faz 4) etiketlerin bağımsız bir analistle birlikte yazılmasını öngörüyordu. Etiketler gerçek CSV içeriğine
 bakılarak yazıldı, ezberden değil. Ama değerlendirilen sistemi yapan taraf referansı da yazınca şu riskler doğar:
 
 1. **Araca göre etiket.** Etiketler, gruplama kodu yazıldıktan ve çıktısı görüldükten sonra yazıldı.

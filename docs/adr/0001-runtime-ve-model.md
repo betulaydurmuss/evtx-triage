@@ -357,7 +357,7 @@ bağlantıyı kaçırabilir. WFP denetimi çekirdek düzeyinde her bağlantı de
 
 Çalışma zamanı garantisi için `foundrylocald.exe` için giden trafiği engelleyen bir firewall kuralı
 düşünülmeli: sunucu başlangıcındaki katalog kontrolü dışında hiçbir şey dışarı çıkmıyor, yani kural
-çalışmayı bozmamalı. Kural eklemek yönetici gerektirir; kararı C2 sonrası kullanıcıyla verilecek.
+çalışmayı bozmamalı. Kural eklemek yönetici gerektirir; karar C2 sonrasında verilecek.
 **C2 sonrası not (2026-09-16):** uçak modunda model yükleme ve çıkarım çalıştığı ölçüldüğüne göre, böyle bir kural
 günlük kullanımı bozmadan aynı güvenceyi verebilir. Karar hâlâ kullanıcıda; firewall kuralı eklenmedi.
 
@@ -463,7 +463,7 @@ dayalı kaldığı için doğrulayıcı yanıtı kabul etti: `assessment` serbes
 örnekte `neutralized_control_tokens = 3` uyarısı görünüyor. Ancak saldırgan kontrol token'ı kullanmadan yalnızca düz metin
 yazsaydı hiçbir uyarı çıkmazdı.
 
-**Kullanıcı kararı (2026-09-15):** deterministik çelişki işareti + prompt sertleştirmesi (ölçülerek).
+**Karar (2026-09-15):** deterministik çelişki işareti + prompt sertleştirmesi (ölçülerek).
 
 **Uygulanan:** `validate.assessment_warnings` (`[assessment_check]`): kabul edilen yanıtın değerlendirmesi
 `likely_benign` ya da `insufficient_evidence` iken grup `high` ya da üstüne ulaşıyorsa, yanıt reddedilmez ama raporda

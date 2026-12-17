@@ -23,7 +23,7 @@ Sözlük dağılımı: Sysmon 21, Security 29, BITS-Client 1, System 1, PowerShe
 | Tarih | Değişiklik | Kapsama |
 |---|---|---|
 | 2026-09-14 (Faz 3) | İlk sözlük | 54 çift, %96,4 |
-| 2026-09-15 | **BITS-Client 59 eklendi** (kullanıcı kararı) | 55 çift, %99,5 |
+| 2026-09-15 | **BITS-Client 59 eklendi** (proje kararı) | 55 çift, %99,5 |
 
 ## BITS-Client 59 nasıl kaynaklandı
 
@@ -50,7 +50,7 @@ Sözlük kaydı olayı açıklar; kötücül olup olmadığına URL ve iş adı 
 
 Kural: *"Sözlük ve rehber içeriğinde kaynak URL zorunludur... Emin olmadığın EventID bilgisini
 doldurma."* Aşağıdaki olaylar için **güvenilir ve doğrulanabilir bir kaynak bulunamadı**, bu yüzden sözlüğe
-yazılmadılar ve raporda `UNKNOWN` olarak görünüyorlar. Kullanıcı kararıyla (2026-09-15) şimdilik böyle kalıyorlar.
+yazılmadılar ve raporda `UNKNOWN` olarak görünüyorlar. Proje kararıyla (2026-09-15) şimdilik böyle kalıyorlar.
 
 | Satır | Kanal | EventID | Neden yazılmadı |
 |---:|---|---|---|
