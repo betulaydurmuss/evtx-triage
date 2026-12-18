@@ -49,9 +49,8 @@ Bunları bir bulut modeline göndermek çoğu ortamda zaten yasak, yasak olmadı
 Foundry Local üzerinde çalışan bir modele, yalnızca `127.0.0.1` üzerinden bağlanır; config'te loopback dışı bir
 adres reddedilir.
 
-İddia ölçüldü (2026-09-16): uçak modunda, beş ayrı kanaldan beş örnek uçtan uca çalıştı; modeller de o sırada
-yüklendi. Koşu boyunca `foundrylocald` ve `python` süreçlerinin loopback dışı hiçbir TCP bağlantısı görülmedi
-([ADR-0001](docs/adr/0001-runtime-ve-model.md) §9, `scripts/c2_offline_check.ps1`).
+İddia ölçüldü: uçak modunda, beş ayrı kanaldan beş örnek uçtan uca çalıştı; modeller de o sırada
+yüklendi. Koşu boyunca `foundrylocald` ve `python` süreçlerinin loopback dışı hiçbir TCP bağlantısı görülmedi.
 
 Aynı kural bağımlılıklara ve çıktılara da uygulanır:
 
@@ -65,7 +64,6 @@ Aynı kural bağımlılıklara ve çıktılara da uygulanır:
 ## Kurulum
 
 Gereken: Windows 11, NVIDIA 8 GB VRAM, 14 GB RAM, Python 3.11, Foundry Local 0.10.3, Hayabusa 4.1.0.
-(Ölçümlerin hepsi bu sınıf donanımda yapıldı; başka bir kart için [Sınırlılıklar](#sınırlılıklar).)
 Model olmadan yalnızca deterministik bölümü üretmek için Python 3.11 yeter ([aşağıda](#modelsiz-çalıştırma)).
 
 ```powershell
@@ -155,7 +153,7 @@ listesi, seçilen grubun model yorumu, kanıt satırları ve getirilen rehber no
 alıntıladığı / prompt'ta gösterilen satırlar" ile filtrelenir.
 
 Streamlit isteğe bağlı bir ek olarak duruyor: pandas ve pyarrow'u beraberinde getiriyor, çekirdek araç bunları
-kullanmıyor. Ölçüldü (2026-09-16): arayüz çalışırken loopback dışı bağlantı yok.
+kullanmıyor. Ölçüldü: arayüz çalışırken loopback dışı bağlantı yok.
 
 ## Mimari
 
@@ -207,8 +205,7 @@ Kuralların gerçekten tuttuğu, modelin **gerçek** cevaplarına 16 türde hata
 
 ## Ölçüm sonuçları
 
-Hepsi bu makinede, gerçek model ve gerçek örneklerle ölçüldü. Eşikler
-[ADR-0003](docs/adr/0003-model-karari-ve-kabul-esikleri.md) §3'te (E1–E13).
+Hepsi bu makinede, gerçek model ve gerçek örneklerle ölçüldü.
 
 | Ölçüm | Sonuç | Eşik |
 |---|---|---|
@@ -228,7 +225,7 @@ Hepsi bu makinede, gerçek model ve gerçek örneklerle ölçüldü. Eşikler
 | Büyük girdi (100.000 satır) | 0 hata, deterministik hat 3,5 sn, 585 MiB tepe bellek | — |
 
 **Bu sayılar bir sınırla okunmalı:** değerlendirme etiketlerini aracın geliştiricisi yazdı, bağımsız doğrulama
-henüz yapılmadı. Ayrıntı: [docs/eval-dataset.md](docs/eval-dataset.md) §3 ve §7.
+henüz yapılmadı.
 
 Değerlendirmeyi yeniden koşmak için:
 
@@ -241,8 +238,7 @@ Değerlendirmeyi yeniden koşmak için:
 .\.venv\Scripts\python.exe eval\auto_labels.py                               # 278 örnekte modelsiz ölçümler
 ```
 
-Örnekler ([EVTX-ATTACK-SAMPLES](https://github.com/sbousseaden/EVTX-ATTACK-SAMPLES), GPL) ve onlardan üretilen
-CSV'ler repoya girmez; sürümler ve hash'ler `eval/samples.lock` dosyasında.
+Örnekler ve onlardan üretilen CSV'ler repoya girmez; sürümler ve hash'ler `eval/samples.lock` dosyasında.
 
 ## Sınırlılıklar
 
@@ -270,17 +266,11 @@ değil, yönlendirilebilir bir özettir; seviyeleri ve kanıt satırlarını her
 26 etiket, altın sorgular ve rehber notlarının kendisi aracın geliştiricisi tarafından yazıldı; 16'sı araç çıktısı
 görülerek yazılmış taslaktır. Sonuçlar bu yüzden **iyimser üst sınırdır.**
 
-### Tek donanımda, tek modelle ölçüldü
-
-Model karşılaştırması yapılmadı ([Yol haritası](#yol-haritası)). Yükleme sonrası GPU kullanımı koşudan koşuya
-5,2–7,4 GB arasında değişti; başka bir 8 GB kartta 4.096 token'lık bütçe tutmayabilir. `doctor` ve ısınma isteği
-bunu koşu başlamadan gösterir, `llm.max_input_tokens` düşürülebilir.
-
 ### Çok büyük girdilerde
 
 100.000 satırlık bir zaman çizelgesinde 15.362 grup model eşiğini geçiyor; bu yaklaşık 64 saat model zamanı eder.
-`selection.max_groups_to_model` (varsayılan 200) en yüksek seviyeli grupları seçer, gerisini raporda
-`deterministic.selection.not_sent` altında listeler. Ayrıca rapor JSON'ı satır başına ~1,7 KB büyür: 100.000 satır
+Bu yüzden en yüksek seviyeli 200 grup (`selection.max_groups_to_model`) modele gider, gerisi raporda
+`deterministic.selection.not_sent` altında listelenir. Ayrıca rapor JSON'ı satır başına ~1,7 KB büyür: 100.000 satır
 175 MiB dosya demektir.
 
 ### Ağ gözlemi örneklemeye dayanıyor
@@ -314,22 +304,12 @@ atlatılmadı; aynı durum başka saldırı log'larında da olabilir.
    ile aynı 26 örnekte koş ve ADR-0003'teki eşiklerle karşılaştır. `phi-4-mini` sınıfı modellerde sözlük daha büyük
    olduğu için logits tamponu token başına daha pahalıdır; bütçe yeniden ölçülmelidir.
 2. **Etiketlerin elle doğrulanması.** 26 etiket ve Q07/Q14/Q16 bekliyor. Sadeleştirilmiş görünümler:
-   `eval\verification_views.py` (çıktı `out\verification\INDEX.md`). Doğrulamadan sonra metrikler ve eşikler
+   `eval\verification_views.py`. Doğrulamadan sonra metrikler ve eşikler
    yeniden ölçülmeli.
 3. **Ağ izolasyonunun kesin kanıtı.** Yönetici yetkisiyle WFP denetimi; ardından `foundrylocald` için giden trafiği
    engelleyen bir firewall kuralı.
 4. **Çok büyük raporlar.** 175 MiB'lik JSON pratikte zor okunur; satır/olay budama seçeneği ya da ayrı bir özet
    biçimi düşünülebilir.
-
-## Belgeler
-
-| Belge | İçerik |
-|---|---|
-| [ADR-0001](docs/adr/0001-runtime-ve-model.md) | Runtime, VRAM bütçesi, OOM ve ısınma, ağ gözlemi, güvenlik bulguları |
-| [ADR-0002](docs/adr/0002-hayabusa-girdi-sozlesmesi.md) | Hayabusa girdi sözleşmesi: başlık, biçim, `-b` ve `-A`, Defender |
-| [ADR-0003](docs/adr/0003-model-karari-ve-kabul-esikleri.md) | Model kararı, temel ölçüm, v1 kabul eşikleri |
-| [docs/eval-dataset.md](docs/eval-dataset.md) | Değerlendirme verisi, etiketlerin sınırlılıkları, sonuçlar |
-| [docs/kb-coverage.md](docs/kb-coverage.md) | Sözlük kapsaması ve kapsanmayan olaylar |
 
 ## Lisans ve üçüncü taraf içeriği
 
